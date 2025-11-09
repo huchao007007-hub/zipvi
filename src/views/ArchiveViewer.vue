@@ -3,18 +3,19 @@
     <div class="container">
       <div class="header">
         <h1>ZIP 文件解压查看器</h1>
-        <p class="subtitle">输入 ZIP 文件 URL 或使用路由参数: /view-archive?fileUrl=xxx</p>
+        <p class="subtitle">输入 ZIP 文件的 Base64 字符串或使用路由参数: /view-archive?contentBase64=xxx</p>
       </div>
 
       <div class="input-section">
         <div class="input-group">
-          <input
-            v-model="inputUrl"
+          <textarea
+            v-model="inputBase64"
             type="text"
-            placeholder="请输入 ZIP 文件 URL"
-            class="url-input"
-            @keyup.enter="loadArchive"
-          />
+            placeholder="请输入 ZIP 文件的 Base64 字符串（contentBase64 字段）"
+            class="base64-input"
+            rows="4"
+            @keyup.ctrl.enter="loadArchive"
+          ></textarea>
           <button @click="loadArchive" :disabled="loading" class="btn-load">
             {{ loading ? '加载中...' : '加载' }}
           </button>
@@ -54,23 +55,24 @@
             </div>
           </div>
           
-          <div v-if="currentFile && !uploadedFileUrl" class="upload-action-section">
-            <button @click="uploadAndGenerateUrl" class="btn-generate-url" :disabled="uploading || loading">
-              {{ uploading ? '上传中...' : '上传并生成在线 URL' }}
+          <div v-if="currentFile && !generatedBase64" class="upload-action-section">
+            <button @click="generateBase64" class="btn-generate-url" :disabled="uploading || loading">
+              {{ uploading ? '生成中...' : '生成 Base64 字符串' }}
             </button>
           </div>
           
-          <div v-if="uploadedFileUrl" class="uploaded-url-section">
+          <div v-if="generatedBase64" class="uploaded-url-section">
             <div class="url-result">
-              <label class="url-label">生成的在线 URL:</label>
+              <label class="url-label">生成的 Base64 字符串:</label>
               <div class="url-display">
-                <input
-                  :value="uploadedFileUrl"
+                <textarea
+                  :value="generatedBase64"
                   readonly
-                  class="url-output"
-                  ref="urlInput"
-                />
-                <button @click="copyUrl" class="btn-copy">复制</button>
+                  class="base64-output"
+                  ref="base64Input"
+                  rows="6"
+                ></textarea>
+                <button @click="copyBase64" class="btn-copy">复制</button>
               </div>
             </div>
           </div>
@@ -104,43 +106,42 @@ import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import FileList from '../components/FileList.vue'
 import {
-  loadZipFromUrl,
+  loadZipFromBase64,
   loadZipFromFile,
   extractFile,
   downloadFile,
   downloadAllFiles,
-  getFileList,
-  uploadFileAndGetUrl
+  getFileList
 } from '../utils/zipHandler'
 
 const route = useRoute()
-const inputUrl = ref('')
+const inputBase64 = ref('')
 const fileList = ref([])
 const loading = ref(false)
 const uploading = ref(false)
 const downloadingAll = ref(false)
 const downloadingFile = ref(null)
 const error = ref(null)
-const uploadedFileUrl = ref('')
+const generatedBase64 = ref('')
 const isDragging = ref(false)
 const fileInput = ref(null)
-const urlInput = ref(null)
+const base64Input = ref(null)
 let currentZip = null
 let currentFile = null
 
-// 从路由参数获取 fileUrl
+// 从路由参数获取 contentBase64
 onMounted(() => {
-  const fileUrl = route.query.fileUrl
-  if (fileUrl) {
-    inputUrl.value = fileUrl
+  const contentBase64 = route.query.contentBase64
+  if (contentBase64) {
+    inputBase64.value = contentBase64
     loadArchive()
   }
 })
 
 async function loadArchive() {
-  const url = inputUrl.value.trim()
-  if (!url) {
-    error.value = '请输入 ZIP 文件 URL'
+  const base64String = inputBase64.value.trim()
+  if (!base64String) {
+    error.value = '请输入 ZIP 文件的 Base64 字符串'
     return
   }
 
@@ -150,14 +151,14 @@ async function loadArchive() {
   currentZip = null
 
   try {
-    currentZip = await loadZipFromUrl(url)
+    currentZip = await loadZipFromBase64(base64String)
     fileList.value = getFileList(currentZip)
     
     if (fileList.value.length === 0) {
       error.value = 'ZIP 文件中没有找到任何文件'
     }
   } catch (err) {
-    error.value = err.message || '加载 ZIP 文件失败，请检查 URL 是否正确'
+    error.value = err.message || '加载 ZIP 文件失败，请检查 Base64 字符串是否正确'
     console.error('加载 ZIP 文件失败:', err)
   } finally {
     loading.value = false
@@ -189,11 +190,9 @@ async function handleDownloadAll() {
   error.value = null
 
   try {
-    // 从输入 URL 或上传的文件中提取文件名
+    // 从上传的文件中提取文件名
     let fileName = 'archive.zip'
-    if (inputUrl.value) {
-      fileName = inputUrl.value.split('/').pop().split('?')[0] || 'archive.zip'
-    } else if (currentFile) {
+    if (currentFile) {
       fileName = currentFile.name
     }
     await downloadAllFiles(currentZip, fileName)
@@ -237,7 +236,7 @@ async function processFile(file) {
   loading.value = true
   error.value = null
   fileList.value = []
-  uploadedFileUrl.value = ''
+  generatedBase64.value = ''
   currentZip = null
 
   try {
@@ -256,7 +255,7 @@ async function processFile(file) {
   }
 }
 
-async function uploadAndGenerateUrl() {
+async function generateBase64() {
   if (!currentFile) {
     error.value = '请先选择一个 ZIP 文件'
     return
@@ -266,31 +265,53 @@ async function uploadAndGenerateUrl() {
   error.value = null
 
   try {
-    const url = await uploadFileAndGetUrl(currentFile)
-    uploadedFileUrl.value = url
+    // 将文件转换为 Base64 字符串
+    const base64 = await fileToBase64(currentFile)
+    generatedBase64.value = base64
   } catch (err) {
-    error.value = err.message || '上传文件失败'
-    console.error('上传文件失败:', err)
+    error.value = err.message || '生成 Base64 字符串失败'
+    console.error('生成 Base64 字符串失败:', err)
   } finally {
     uploading.value = false
   }
 }
 
-async function copyUrl() {
-  if (uploadedFileUrl.value) {
+/**
+ * 将文件转换为 Base64 字符串
+ * @param {File} file - 要转换的文件
+ * @returns {Promise<string>} Base64 字符串
+ */
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      // reader.result 包含 data:application/zip;base64,xxxxx 格式
+      // 只返回 base64 部分（去掉前缀）
+      const base64String = reader.result.split(',')[1] || reader.result
+      resolve(base64String)
+    }
+    reader.onerror = (error) => {
+      reject(new Error('读取文件失败: ' + error.message))
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+async function copyBase64() {
+  if (generatedBase64.value) {
     try {
-      await navigator.clipboard.writeText(uploadedFileUrl.value)
+      await navigator.clipboard.writeText(generatedBase64.value)
       // 可以添加一个提示消息
-      alert('URL 已复制到剪贴板')
+      alert('Base64 字符串已复制到剪贴板')
     } catch (err) {
       // 降级方案：如果 Clipboard API 不可用，使用传统方法
-      if (urlInput.value) {
-        urlInput.value.select()
+      if (base64Input.value) {
+        base64Input.value.select()
         try {
           document.execCommand('copy')
-          alert('URL 已复制到剪贴板')
+          alert('Base64 字符串已复制到剪贴板')
         } catch (e) {
-          error.value = '复制失败，请手动复制 URL'
+          error.value = '复制失败，请手动复制 Base64 字符串'
         }
       }
     }
@@ -342,16 +363,19 @@ function handleDragOver(event) {
   margin: 0 auto;
 }
 
-.url-input {
+.base64-input {
   flex: 1;
   padding: 12px 16px;
   border: 1px solid #dcdfe6;
   border-radius: 4px;
   font-size: 14px;
   transition: border-color 0.3s;
+  font-family: 'Courier New', monospace;
+  resize: vertical;
+  min-height: 80px;
 }
 
-.url-input:focus {
+.base64-input:focus {
   outline: none;
   border-color: #409eff;
 }
@@ -550,10 +574,10 @@ function handleDragOver(event) {
 .url-display {
   display: flex;
   gap: 10px;
-  align-items: center;
+  align-items: flex-start;
 }
 
-.url-output {
+.base64-output {
   flex: 1;
   padding: 8px 12px;
   border: 1px solid #dcdfe6;
@@ -562,9 +586,11 @@ function handleDragOver(event) {
   background: white;
   color: #303133;
   font-family: 'Courier New', monospace;
+  resize: vertical;
+  min-height: 100px;
 }
 
-.url-output:focus {
+.base64-output:focus {
   outline: none;
   border-color: #409eff;
 }
@@ -579,6 +605,8 @@ function handleDragOver(event) {
   font-size: 13px;
   transition: background 0.3s;
   white-space: nowrap;
+  align-self: flex-start;
+  margin-top: 0;
 }
 
 .btn-copy:hover {

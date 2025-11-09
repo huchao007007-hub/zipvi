@@ -132,6 +132,43 @@ export async function loadZipFromFile(file) {
 }
 
 /**
+ * 从 Base64 字符串加载 ZIP 文件
+ * @param {string} base64String - ZIP 文件的 Base64 编码字符串
+ * @returns {Promise<JSZip>} JSZip 实例
+ */
+export async function loadZipFromBase64(base64String) {
+  try {
+    if (!base64String) {
+      throw new Error('Base64 字符串不能为空')
+    }
+    
+    // 移除可能的数据 URL 前缀（如 "data:application/zip;base64,"）
+    let base64Data = base64String.trim()
+    if (base64Data.includes(',')) {
+      base64Data = base64Data.split(',')[1]
+    }
+    
+    // 将 Base64 字符串转换为二进制字符串
+    const binaryString = atob(base64Data)
+    
+    // 将二进制字符串转换为 Uint8Array
+    const bytes = new Uint8Array(binaryString.length)
+    for (let i = 0; i < binaryString.length; i++) {
+      bytes[i] = binaryString.charCodeAt(i)
+    }
+    
+    // 从 Uint8Array 加载 ZIP
+    const zip = await JSZip.loadAsync(bytes)
+    return zip
+  } catch (error) {
+    if (error.message.includes('Corrupted zip')) {
+      throw new Error('Base64 字符串不是有效的 ZIP 文件格式')
+    }
+    throw new Error(`从 Base64 加载 ZIP 文件失败: ${error.message}`)
+  }
+}
+
+/**
  * 上传文件到服务器并获取在线 URL
  * @param {File} file - 要上传的文件
  * @param {string} uploadApiUrl - 上传 API 地址（可选，默认使用配置的地址）
